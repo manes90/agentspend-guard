@@ -1,0 +1,15 @@
+# Rust build output
+target/
+
+# Stellar CLI local state (aliases may embed local config; identities hold secrets)
+.soroban/
+.stellar/
+
+# Secrets — never commit
+*.toml.orig
+identity/
+stellar-config/
+.env
+.env.*
+*.seed
+*.secret

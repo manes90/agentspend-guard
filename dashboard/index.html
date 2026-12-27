@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentSpend Guard — Stellar Testnet Dashboard</title>
+<style>
+  :root{--bg:#0b0f14;--card:#131a22;--line:#243140;--text:#e8eef4;--muted:#93a5b5;--accent:#2dd4bf;--bad:#f87171;--good:#34d399}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:32px;margin:0 0 4px} .sub{color:var(--muted);margin:0 0 18px}
+  .badge{display:inline-block;background:#3b2f0b;color:#fbbf24;border:1px solid #92600a;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;letter-spacing:.08em}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:16px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:0 0 8px}
+  .big{font-size:30px;font-weight:750} .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all}
+  a{color:var(--accent)} .muted{color:var(--muted)} .good{color:var(--good)} .bad{color:var(--bad)}
+  .bar{height:12px;background:#0b0f14;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:8px 0}
+  .bar>i{display:block;height:100%;background:var(--accent);width:0%}
+  table{width:100%;border-collapse:collapse;font-size:14px} th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em}
+  ul{margin:6px 0;padding-left:20px} code{background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+  .err{border-color:#7f1d1d;color:#fecaca}
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">STELLAR TESTNET</span>
+  <h1>AgentSpend Guard</h1>
+  <p class="sub">An AI agent pays for APIs on its own — inside hard on-chain limits set by the owner.
+  The agent never holds funds: a leaked agent key can spend at most the daily cap, and only to allowlisted recipients.</p>
+
+  <div class="grid">
+    <section class="card"><h2>Vault balance (live)</h2><div class="big" id="vault">…</div>
+      <div class="muted">native XLM held by the contract</div></section>
+    <section class="card"><h2>Agent spent today (live)</h2><div class="big" id="spent">…</div>
+      <div class="bar"><i id="spentbar"></i></div><div class="muted" id="capline">daily cap …</div></section>
+    <section class="card"><h2>Kill switch (live)</h2><div class="big" id="paused">…</div>
+      <div class="muted">global pause + per-agent pause, owner-only</div></section>
+  </div>
+
+  <section class="card">
+    <h2>Contract</h2>
+    <p class="mono" id="contract">CBJ2X5VYM4MGUIX3KDZFE35NA27USMP35VB4LE3LCMC6JK3QTCEL3WYN</p>
+    <p><a id="explorer-contract" href="https://stellar.expert/explorer/testnet/contract/CBJ2X5VYM4MGUIX3KDZFE35NA27USMP35VB4LE3LCMC6JK3QTCEL3WYN" target="_blank" rel="noopener">View contract on stellar.expert</a>
+    · <a href="https://stellar.expert/explorer/testnet/tx/1c5aa431397ddaa39cbbc7ec37a9b21e20191b83f7c73204f143a86515e4fd5c" target="_blank" rel="noopener">Example successful payment tx</a></p>
+    <table>
+      <tr><th>Role</th><th>Address</th><th>Balance (live, Horizon)</th></tr>
+      <tr><td>Owner / admin</td><td class="mono">GATHXVZWQ7CB5JUZ6SCIGSKMLOXVHBUGAMV5KMLOHVD5ZPZJVZHXP4PK</td><td id="bal-owner">…</td></tr>
+      <tr><td>Agent</td><td class="mono">GDLW5XLJX6ZB2ZCONR4U6BDVIERPRHEDX5STZG2UIJ4M2BF74GM56SKY</td><td id="bal-agent">…</td></tr>
+      <tr><td>Seller (allowlisted)</td><td class="mono">GDALB5M7SLRTPSY3WCOMXI3A3VMFBXF3KN76BIU6DQZ4PSJFRHD2PJRY</td><td id="bal-seller">…</td></tr>
+    </table>
+    <p class="muted" id="policyline">Policy loading…</p>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>Payment receipts — on-chain <code>pay</code> events (live, Soroban RPC)</h2>
+    <div id="events"><p class="muted">Loading events…</p></div>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <h2>How the guardrails work</h2>
+    <ul>
+      <li><strong>Per-agent policy:</strong> each agent has its own daily cap, per-transaction cap, expiry and allowlist — one vault, many agents.</li>
+      <li><strong>Allowlist:</strong> the agent can only pay recipients the owner approved. Anyone else is rejected with <code>RecipientNotAllowed</code>.</li>
+      <li><strong>Caps:</strong> a payment above the per-tx cap is rejected with <code>OverPerTxCap</code>; many small payments still cannot beat the daily cap (<code>OverDailyCap</code>).</li>
+      <li><strong>Kill switch:</strong> the owner can pause one agent (<code>AgentInactive</code>) or the whole vault (<code>Paused</code>) in one transaction.</li>
+      <li><strong>Receipts:</strong> every successful payment emits a <code>pay</code> event (agent, recipient, amount, memo, spent today) — the audit trail above.</li>
+      <li><strong>Simulator:</strong> <code>simulate_pay</code> answers “would this pass, and if not, why?” read-only, before an agent ever runs.</li>
+    </ul>
+    <p class="muted">Honest limits: this is an x402-<em>style</em> flow (pay via the vault, present the tx hash as proof), not full x402 facilitator compatibility. Demo token is testnet XLM; the contract is token-agnostic (any SAC token, e.g. USDC).</p>
+  </section>
+  <p class="muted" id="status">Loading live data…</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@13/dist/stellar-sdk.min.js"></script>
+<script>
+const CONTRACT = "CBJ2X5VYM4MGUIX3KDZFE35NA27USMP35VB4LE3LCMC6JK3QTCEL3WYN";
+const OWNER = "GATHXVZWQ7CB5JUZ6SCIGSKMLOXVHBUGAMV5KMLOHVD5ZPZJVZHXP4PK";
+const AGENT = "GDLW5XLJX6ZB2ZCONR4U6BDVIERPRHEDX5STZG2UIJ4M2BF74GM56SKY";
+const SELLER = "GDALB5M7SLRTPSY3WCOMXI3A3VMFBXF3KN76BIU6DQZ4PSJFRHD2PJRY";
+const RPC = "https://soroban-testnet.stellar.org";
+const DEPLOY_LEDGER = 6462364; // getEvents scans forward from here
+const HORIZON = "https://horizon-testnet.stellar.org";
+const xlm = stroops => (Number(stroops) / 1e7).toLocaleString("en-US", {maximumFractionDigits: 7}) + " XLM";
+const $ = id => document.getElementById(id);
+const short = a => a.slice(0, 6) + "…" + a.slice(-4);
+
+async function horizonBalance(addr) {
+  const r = await fetch(`${HORIZON}/accounts/${addr}`);
+  const d = await r.json();
+  const b = (d.balances || []).find(x => x.asset_type === "native");
+  return b ? Number(b.balance).toLocaleString("en-US", {maximumFractionDigits: 4}) + " XLM" : "—";
+}
+
+async function main() {
+  // Account balances straight from Horizon (no SDK needed).
+  for (const [id, addr] of [["bal-owner", OWNER], ["bal-agent", AGENT], ["bal-seller", SELLER]]) {
+    horizonBalance(addr).then(v => $(id).textContent = v).catch(() => $(id).textContent = "unavailable");
+  }
+  // Contract reads + event decoding via the Stellar JS SDK (CDN, no backend).
+  const sdk = window.StellarSdk;
+  const server = new sdk.rpc.Server(RPC);
+  const source = await server.getAccount(OWNER);
+  async function simulate(fn, args = []) {
+    const tx = new sdk.TransactionBuilder(source, { fee: "100", networkPassphrase: sdk.Networks.TESTNET })
+      .addOperation(sdk.Operation.invokeContractFunction({ contract: CONTRACT, function: fn, args }))
+      .setTimeout(60).build();
+    const sim = await server.simulateTransaction(tx);
+    if (sim.error) throw new Error(sim.error);
+    return sdk.scValToNative(sim.result.retval);
+  }
+  const [vault, policy, paused] = await Promise.all([
+    simulate("vault_balance"),
+    simulate("get_policy", [sdk.nativeToScVal(AGENT, { type: "address" })]),
+    simulate("is_paused"),
+  ]);
+  $("vault").textContent = xlm(vault);
+  const spent = policy.spent_today, cap = policy.daily_cap;
+  $("spent").textContent = xlm(spent);
+  $("spentbar").style.width = Math.min(100, Number(spent) * 100 / Number(cap)) + "%";
+  $("capline").textContent = `of ${xlm(cap)} daily cap · ${xlm(cap - spent)} remaining`;
+  $("paused").innerHTML = paused ? '<span class="bad">PAUSED</span>' : '<span class="good">ACTIVE</span>';
+  $("policyline").textContent =
+    `Agent policy: daily cap ${xlm(cap)}, per-tx cap ${xlm(policy.per_tx_cap)}, ` +
+    `active=${policy.active}, expires=${policy.expires_at === 0n || policy.expires_at === 0 ? "never" : policy.expires_at}. ` +
+    `Seller allowlisted for this agent.`;
+
+  const ev = await server.getEvents({
+    startLedger: DEPLOY_LEDGER,
+    filters: [{ type: "contract", contractIds: [CONTRACT] }],
+    limit: 50,
+  });
+  const rows = (ev.events || []).map(e => {
+    let data = {};
+    try { data = sdk.scValToNative(e.value); } catch (_) {}
+    const amount = data.amount !== undefined ? xlm(data.amount) : "—";
+    const memo = data.memo ?? "—";
+    const spentAfter = data.spent_today !== undefined ? xlm(data.spent_today) : "—";
+    return `<tr><td>${e.ledger}</td><td>${amount}</td><td class="mono">${data.recipient ? short(data.recipient) : "—"}</td>` +
+           `<td>${memo}</td><td>${spentAfter}</td>` +
+           `<td><a href="https://stellar.expert/explorer/testnet/tx/${e.txHash}" target="_blank" rel="noopener">${e.txHash.slice(0, 10)}…</a></td></tr>`;
+  });
+  $("events").innerHTML = rows.length
+    ? `<table><tr><th>Ledger</th><th>Amount</th><th>Recipient</th><th>Memo</th><th>Spent today after</th><th>Tx</th></tr>${rows.join("")}</table>`
+    : '<p class="muted">No pay events in the RPC retention window yet.</p>';
+  $("status").textContent = "Live data loaded from Horizon + Soroban RPC testnet at " + new Date().toLocaleTimeString() + ".";
+}
+main().catch(e => {
+  $("status").innerHTML = '<span class="bad">Live data failed to load:</span> ' + e.message +
+    ' — the contract ID and explorer links above still work.';
+  $("events").innerHTML = '<p class="muted">Events unavailable right now (RPC/CDN unreachable).</p>';
+});
+</script>
+</body>
+</html>
